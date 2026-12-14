@@ -1,0 +1,292 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brain tumor U-Net</title>
+<meta name="claude:search" content="A project write-up of a U-Net model that outlines brain tumors in MRI scans, scored with the Dice coefficient instead of accuracy. It shows real test scans with found, missed and false-alarm regions on a dark film strip, training curves, a U-Net diagram, a confusion matrix and the full setup. Also known as a medical image segmentation case study or deep learning portfolio post.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+/* VOICE work: a project write-up, clinical and exact
+   IDEA a radiology film sheet on a lightbox, read like a case report
+   PICTURE the film strip of real test scans with found / missed / false-alarm overlays
+   COLOUR white paper and a black film band; overlay yellow, green, red; ink for charts
+   TYPE Archivo 800 for titles and figures, Source Sans 3 for text
+   LAYOUT title and four figures across the top, full-bleed film band, then two-column sections; one column on phones */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0f1115);--ink:light-dark(#111318,#eceef2);--muted:light-dark(#6b7079,#9aa0aa);--line:light-dark(#e2e4e8,#2a2e36);--panel:light-dark(#f4f5f7,#171a20);--film:#08090b;--hit:#ffd400;--miss:#1ad973;--fa:#ff3850;--gold:light-dark(#a87d00,#ffd400)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.55 "Source Sans 3",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3,.fig-n{font-family:Archivo,system-ui,sans-serif;letter-spacing:-.02em}
+h1{font-size:clamp(32px,5vw,52px);line-height:1.05;font-weight:800;margin:0 0 14px;text-wrap:balance;max-width:20ch}
+h2{font-size:clamp(24px,3vw,32px);line-height:1.1;font-weight:700;margin:0 0 12px;text-wrap:balance}
+h3{font-size:17px;margin:0 0 6px}
+p{margin:0 0 12px;max-width:68ch}
+.band{padding:clamp(28px,4vw,64px) max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+.lead{font-size:19px;color:var(--muted);max-width:60ch}
+.figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:0;margin-top:28px;border-top:2px solid var(--ink)}
+.figs div{padding:14px 16px 4px 0;border-right:1px solid var(--line);padding-left:16px}
+.figs div:first-child{padding-left:0}
+.figs div:last-child{border-right:0}
+.fig-n{font-size:clamp(34px,4.4vw,48px);font-weight:800;line-height:1;white-space:nowrap}
+.fig-l{font-size:15px;color:var(--muted);margin-top:6px}
+.film{background:var(--film);color:#e9ebef}
+.film h2{color:#fff}
+.film p{color:#b8bcc4}
+.strip{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:18px}
+.frame{margin:0;background:#000;border:1px solid #23262d}
+.frame img{display:block;width:100%;height:auto;aspect-ratio:1;image-rendering:auto}
+.frame figcaption{display:flex;justify-content:space-between;gap:8px;padding:7px 9px;font-size:14px;color:#c9ccd2;border-top:1px solid #23262d}
+.frame b{color:#fff;white-space:nowrap}
+.key{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:14px;font-size:15px;color:#c9ccd2}
+.key span::before{content:"";display:inline-block;width:12px;height:12px;margin-right:7px;vertical-align:-1px;background:var(--c)}
+.two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.2fr);gap:clamp(24px,4vw,56px);align-items:start}
+.panel{background:var(--panel);border:1px solid var(--line);padding:18px}
+.fig{position:relative;min-height:320px}
+.fig>svg{position:absolute;inset:0;width:100%;height:100%}
+.uf{min-height:360px}
+svg text{font:14px "Source Sans 3",system-ui,sans-serif;fill:var(--ink);paint-order:stroke;stroke:var(--panel);stroke-width:4px}
+.cmp{margin:6px 0 0;display:grid;gap:16px}
+.cmp h3{margin-bottom:8px}
+.row{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.2em;gap:10px;align-items:center;font-size:15px;margin-bottom:6px}
+.track{height:18px;background:color-mix(in srgb,var(--line) 60%,transparent)}
+.bar{height:100%;background:var(--ink)}
+.bar.lazy{background:repeating-linear-gradient(135deg,var(--muted) 0 3px,transparent 3px 7px)}
+.row .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
+.note{font-size:15px;color:var(--muted)}
+.cm{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px;font-size:15px;margin-top:8px}
+.cm .h{color:var(--muted);align-self:end;padding:0 4px 2px}
+.cm .r{color:var(--muted);align-self:center;padding-right:6px}
+.cell{padding:14px;border:1px solid var(--line);background:var(--panel)}
+.cell b{display:block;font:800 34px/1 Archivo,system-ui,sans-serif}
+.cell.good{border-left:6px solid var(--gold)}
+.cell.bad{border-left:6px solid var(--fa)}
+.cell.miss{border-left:6px solid var(--miss)}
+ul{margin:0 0 12px;padding-left:20px;max-width:68ch}
+li{margin-bottom:6px}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:16px}
+th,td{text-align:left;padding:9px 10px 9px 0;border-bottom:1px solid var(--line);vertical-align:top}
+th{width:9em;color:var(--muted);font-weight:600}
+pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);padding:14px;font:14px/1.6 ui-monospace,Consolas,monospace;margin:0}
+.codebox{position:relative}
+.copy{position:absolute;top:8px;right:8px;min-height:36px;padding:0 14px;font:600 14px "Source Sans 3",sans-serif;background:var(--ink);color:var(--bg);border:0;cursor:pointer}
+.copy:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.foot{border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
+a{color:inherit;text-underline-offset:3px}
+@media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.figs div{border-right:0;padding-left:0;border-bottom:1px solid var(--line)}}
+@media(max-width:600px){table{font-size:15px}th{width:7em}.row{grid-template-columns:6.5em minmax(0,1fr) 3.8em}}
+@media(prefers-reduced-motion:no-preference){.bar{animation:grow .9s ease-out both}@keyframes grow{from{width:0}}}
+</style>
+</head>
+<body>
+<header class="band">
+ <div class="wrap">
+  <h1>A U-Net that finds 86% of brain-tumor scans</h1>
+  <p class="lead">I trained a U-Net to outline tumors in brain MRI. It learned from 88 patients and was tested on 11 it had never seen. I scored it with Dice, because accuracy can't tell it apart from a model that does nothing.</p>
+  <div class="figs">
+   <div><div class="fig-n">0.84</div><div class="fig-l">Test Dice (outline overlap, 1.0 = perfect)</div></div>
+   <div><div class="fig-n">89.8%</div><div class="fig-l">Scans classified right, vs 67.3% for "always no tumor"</div></div>
+   <div><div class="fig-n">86%</div><div class="fig-l">Tumor scans caught (113 of 131)</div></div>
+   <div><div class="fig-n">91%</div><div class="fig-l">Healthy scans cleared (246 of 269)</div></div>
+  </div>
+ </div>
+</header>
+
+<section class="band film" aria-labelledby="t-film">
+ <div class="wrap">
+  <h2 id="t-film">Test scans, from its worst tumor to its best</h2>
+  <p>Real FLAIR slices from the held-out patients. The six tumor scans are spread evenly from lowest to highest Dice; the last two are scans with no tumor.</p>
+  <div class="strip" id="strip"></div>
+  <div class="key"><span style="--c:var(--hit)">Tumor found</span><span style="--c:var(--miss)">Tumor missed</span><span style="--c:var(--fa)">False alarm</span></div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="t-acc">
+ <div class="wrap two">
+  <div>
+   <h2 id="t-acc">Accuracy barely moves; Dice shows the real progress</h2>
+   <p>A tumor covers only <b>1.03%</b> of the pixels in this dataset. A model that always answers "no tumor" is right on 99% of pixels while finding nothing. Dice only counts how well the predicted outline overlaps the doctor's outline, so that lazy model scores <b>0</b>.</p>
+   <div class="cmp" id="cmp"></div>
+   <p class="note" style="margin-top:12px">Measured on the test set: 400 scans from 11 patients. Striped bar: the model that always says "no tumor".</p>
+  </div>
+  <div class="panel">
+   <h3>Training: validation scores per epoch</h3>
+   <div class="fig" id="curve" role="img" aria-label="Line chart: pixel accuracy stays flat near 99 percent for all 14 epochs while Dice rises from 0.42 to a best of 0.74 at epoch 9."></div>
+   <p class="note" style="margin:8px 0 0">Validation set: 396 scans from 11 other patients. The best model (epoch 9) was kept.</p>
+  </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="t-unet" style="padding-top:0">
+ <div class="wrap two">
+  <div>
+   <h2 id="t-unet">The U-Net shrinks the scan, then grows it back</h2>
+   <ul>
+    <li><b>Shrink.</b> Each step halves the image (128 → 64 → 32 → 16 → 8 pixels) and doubles the feature channels. The network learns <i>what</i> a tumor looks like and gives up <i>where</i> exactly it is.</li>
+    <li><b>Grow back.</b> The decoder doubles the size four times, back to one prediction per pixel.</li>
+    <li><b>Skip connections</b> copy the encoder's sharp, full-detail maps straight across to the decoder at the same size, so the outlines come out crisp instead of blurry.</li>
+   </ul>
+   <p class="note">1,942,577 parameters. Input: 3 MRI sequences (pre-contrast, FLAIR, post-contrast). Output: a tumor probability for every pixel.</p>
+  </div>
+  <div class="panel">
+   <div class="fig uf" id="unet" role="img" aria-label="U-Net diagram: five encoder blocks shrink from 128 to 8 pixels, the decoder grows back to 128, with skip connections across each level."></div>
+  </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="t-err" style="padding-top:0">
+ <div class="wrap two">
+  <div>
+   <h2 id="t-err">It misses the smallest tumors and flags specks</h2>
+   <p><b>18 missed tumor scans.</b> The worst miss in the strip above is a tumor covering 0.13% of the slice, about 21 pixels at this resolution. Large tumors are outlined with Dice above 0.9.</p>
+   <p><b>23 false alarms.</b> 11 of them are specks smaller than 40 pixels. Ignoring anything under a minimum size trades a few false alarms for a few more misses; at 10 pixels the false alarms fall to 21 and the catches to 112.</p>
+  </div>
+  <div>
+   <h3>Per-scan results on the test set</h3>
+   <div class="cm">
+    <span></span><span class="h">Says: no tumor</span><span class="h">Says: tumor</span>
+    <span class="r">No tumor</span><div class="cell good"><b>246</b>cleared</div><div class="cell bad"><b>23</b>false alarm</div>
+    <span class="r">Tumor</span><div class="cell miss"><b>18</b>missed</div><div class="cell good"><b>113</b>caught</div>
+   </div>
+  </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="t-setup" style="padding-top:0">
+ <div class="wrap two">
+  <div>
+   <h2 id="t-setup">Setup</h2>
+   <div class="scroll"><table>
+    <tr><th>Data</th><td>LGG Segmentation Dataset: 110 patients, 3,929 MRI slices, 1,373 with tumor, masks drawn by hand</td></tr>
+    <tr><th>Split</th><td>By patient, so no person is in two sets: 88 train (3,133 slices), 11 validation (396), 11 test (400)</td></tr>
+    <tr><th>Input</th><td>128 × 128 pixels, 3 channels; left-right flips and brightness jitter while training</td></tr>
+    <tr><th>Loss</th><td>½ binary cross-entropy + ½ (1 − soft Dice)</td></tr>
+    <tr><th>Training</th><td>AdamW, learning rate 0.001 with cosine decay, batch 16, 14 epochs on a laptop CPU (about 3½ minutes each)</td></tr>
+    <tr><th>Scoring</th><td>Probability above 0.5 = tumor pixel. Dice pooled over all test pixels. A scan counts as "tumor" if any pixel is marked.</td></tr>
+   </table></div>
+  </div>
+  <div>
+   <h2>Limits and next steps</h2>
+   <ul>
+    <li>The test set is 11 patients and this is a single training run, so expect these numbers to move a few points with a different split.</li>
+    <li>It works on 2D slices at half resolution. Next: full 256 × 256, a wider network, and Dice per patient across the whole 3D volume.</li>
+    <li>Next dataset: BraTS, which is 3D and splits the tumor into core, swelling and enhancing regions.</li>
+    <li>A learning project, not a medical device.</li>
+   </ul>
+  </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="t-run" style="padding-top:0">
+ <div class="wrap">
+  <h2 id="t-run">Run it</h2>
+  <p>Everything lives in one Jupyter notebook, <code>brain_tumor_unet.ipynb</code>, written in PyTorch.</p>
+  <div class="codebox">
+   <button class="copy" id="copy" type="button">Copy</button>
+<pre id="cmds">python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+pip install numpy pillow matplotlib tqdm huggingface_hub pyarrow ipykernel
+# then open brain_tumor_unet.ipynb and run the cells top to bottom</pre>
+  </div>
+ </div>
+</section>
+
+<footer class="band foot">
+ <div class="wrap">
+  <p>Data: Buda M., Saha A., Mazurowski M.A. "Association of genomic subtypes of lower-grade gliomas with shape features automatically extracted by a deep learning algorithm." <i>Computers in Biology and Medicine</i> 109:218–225, 2019. Images from the TCGA-LGG collection (The Cancer Imaging Archive), used under <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a> via the <a href="https://huggingface.co/datasets/MedOtter/TCGA-LGG-Mask">Hugging Face mirror</a>.</p>
+ </div>
+</footer>
+
+<script>
+{
+const scans=[
+ {f:"scan1.png",d:"0.00",t:"tiny tumor, missed"},
+ {f:"scan2.png",d:"0.66",t:"small tumor"},
+ {f:"scan3.png",d:"0.84",t:"tumor"},
+ {f:"scan4.png",d:"0.87",t:"tumor"},
+ {f:"scan5.png",d:"0.91",t:"large tumor"},
+ {f:"scan6.png",d:"0.96",t:"large tumor"},
+ {f:"scan7.png",d:null,t:"no tumor, cleared"},
+ {f:"scan8.png",d:null,t:"no tumor, false alarm"}];
+document.getElementById("strip").innerHTML=scans.map(s=>`<figure class="frame"><img src="img/${s.f}" alt="MRI slice: ${s.t}" width="256" height="256" loading="lazy"><figcaption><span>${s.t}</span>${s.d?`<b>Dice ${s.d}</b>`:""}</figcaption></figure>`).join("");
+
+const cmp=[
+ {m:"Pixel accuracy",lazy:99.03,unet:99.66,fmt:v=>v.toFixed(2)+"%",max:100},
+ {m:"Dice",lazy:0,unet:0.842,fmt:v=>v.toFixed(2),max:1},
+ {m:"Per-scan accuracy",lazy:67.25,unet:89.75,fmt:v=>v.toFixed(1)+"%",max:100}];
+document.getElementById("cmp").innerHTML=cmp.map(c=>`<div><h3>${c.m}</h3>
+<div class="row"><span>Always "no"</span><div class="track"><div class="bar lazy" style="width:${c.lazy/c.max*100}%"></div></div><span class="v">${c.fmt(c.lazy)}</span></div>
+<div class="row"><span>U-Net</span><div class="track"><div class="bar" style="width:${c.unet/c.max*100}%"></div></div><span class="v">${c.fmt(c.unet)}</span></div></div>`).join("");
+
+const dice=[.424,.406,.436,.577,.573,.657,.730,.730,.743,.692,.710,.727,.718,.738];
+const dts=[.359,.363,.284,.374,.382,.444,.508,.520,.568,.514,.549,.564,.539,.587];
+const acc=[.9828,.9824,.9928,.9938,.9932,.9944,.9955,.9953,.9951,.9951,.9954,.9955,.9955,.9956];
+const curve=document.getElementById("curve");
+const drawCurve=()=>{
+ const W=curve.clientWidth,H=curve.clientHeight,narrow=W<520;
+ const mL=34,mR=narrow?78:150,mT=14,mB=30,n=dice.length;
+ const x=i=>mL+i*(W-mL-mR)/(n-1),y=v=>mT+(1-v)*(H-mT-mB);
+ const path=a=>a.map((v,i)=>(i?"L":"M")+x(i).toFixed(1)+","+y(v).toFixed(1)).join("");
+ let g="";
+ for(const v of [0,.25,.5,.75,1])g+=`<line x1="${mL}" x2="${W-mR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${mL-6}" y="${y(v)+5}" text-anchor="end">${v}</text>`;
+ for(let i=0;i<n;i++)if(!narrow||i%2===0)g+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle">${i+1}</text>`;
+ const b=8;
+ g+=`<line x1="${x(b)}" x2="${x(b)}" y1="${y(dice[b])}" y2="${y(0)}" stroke="var(--gold)" stroke-dasharray="3 4"/>`;
+ g+=`<path d="${path(acc)}" fill="none" stroke="var(--muted)" stroke-width="2.5"/>`;
+ g+=`<path d="${path(dts)}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
+ g+=`<path d="${path(dice)}" fill="none" stroke="var(--ink)" stroke-width="3.5"/>`;
+ g+=`<circle cx="${x(b)}" cy="${y(dice[b])}" r="6" fill="var(--gold)" stroke="var(--panel)" stroke-width="2"/>`;
+ g+=`<text x="${x(b)}" y="${y(.12)}" text-anchor="middle">best, epoch 9</text>`;
+ const e=W-mR+8;
+ g+=`<text x="${e}" y="${y(acc[n-1])+5}">${narrow?"acc":"pixel accuracy"}</text>`;
+ g+=`<text x="${e}" y="${y(dice[n-1])+2}" font-weight="600">Dice</text>`;
+ g+=`<text x="${e}" y="${y(dts[n-1])+10}">${narrow?"tumor":"Dice, tumor scans"}</text>`;
+ curve.innerHTML=`<svg aria-hidden="true">${g}</svg>`;
+};
+const roCurve=new ResizeObserver(drawCurve);roCurve.observe(curve);
+
+const unet=document.getElementById("unet");
+const lv=[{s:128,c:16},{s:64,c:32},{s:32,c:64},{s:16,c:128},{s:8,c:256}];
+const drawUnet=()=>{
+ const W=unet.clientWidth,H=unet.clientHeight,narrow=W<420;
+ const mL=8,mR=8,mT=30,mB=34,rowH=(H-mT-mB)/5;
+ const hs=[.9,.72,.55,.4,.3].map(f=>Math.max(12,rowH*f));
+ const ws=lv.map((l,i)=>12+i*(narrow?4:7));
+ const step=(W/2-mL-ws[4]/2)/4;
+ const yc=i=>mT+rowH*(i+.5);
+ const ex=i=>mL+i*step,dx=i=>W-mR-i*step-ws[i];
+ let g=`<defs><marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0L10,5L0,10z" fill="var(--muted)"/></marker><marker id="ag" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0L10,5L0,10z" fill="var(--gold)"/></marker></defs>`;
+ for(let i=0;i<4;i++){
+  g+=`<line x1="${ex(i)+ws[i]/2}" y1="${yc(i)+hs[i]/2}" x2="${ex(i+1)+ws[i+1]/2}" y2="${yc(i+1)-hs[i+1]/2-2}" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#ah)"/>`;
+  g+=`<line x1="${dx(i+1)+ws[i+1]/2}" y1="${yc(i+1)-hs[i+1]/2}" x2="${dx(i)+ws[i]/2}" y2="${yc(i)+hs[i]/2+2}" stroke="var(--muted)" stroke-width="1.5" marker-end="url(#ah)"/>`;
+  g+=`<line x1="${ex(i)+ws[i]+3}" x2="${dx(i)-4}" y1="${yc(i)}" y2="${yc(i)}" stroke="var(--gold)" stroke-width="2" stroke-dasharray="6 4" marker-end="url(#ag)"/>`;
+  g+=`<text x="${W/2}" y="${yc(i)-7}" text-anchor="middle">${lv[i].s}×${lv[i].s}${narrow?"":" · "+lv[i].c+" ch"}</text>`;
+ }
+ for(let i=0;i<5;i++){
+  g+=`<rect x="${ex(i)}" y="${yc(i)-hs[i]/2}" width="${ws[i]}" height="${hs[i]}" rx="2" fill="var(--ink)"/>`;
+  if(i<4)g+=`<rect x="${dx(i)}" y="${yc(i)-hs[i]/2}" width="${ws[i]}" height="${hs[i]}" rx="2" fill="var(--ink)" opacity=".55"/>`;
+ }
+ g+=`<text x="${W/2}" y="${yc(4)+hs[4]/2+18}" text-anchor="middle">8×8 · 256 ch</text>`;
+ g+=`<text x="${mL}" y="16">MRI in</text><text x="${W-mR}" y="16" text-anchor="end">tumor map out</text>`;
+ g+=`<text x="${W/2}" y="${H-6}" text-anchor="middle" fill="var(--gold)">dashed = skip connection</text>`;
+ unet.innerHTML=`<svg aria-hidden="true">${g}</svg>`;
+};
+const roUnet=new ResizeObserver(drawUnet);roUnet.observe(unet);
+
+document.getElementById("copy").addEventListener("click",async e=>{
+ const b=e.currentTarget;
+ try{await navigator.clipboard.writeText(document.getElementById("cmds").textContent);b.textContent="Copied"}catch(err){b.textContent="Select and copy"}
+ setTimeout(()=>{b.textContent="Copy"},1800);
+});
+}
+</script>
+</body>
+</html>

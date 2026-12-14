@@ -1,0 +1,11 @@
+# environment
+.venv/
+__pycache__/
+.ipynb_checkpoints/
+
+# dataset (downloaded by the notebook) and trained weights
+data/
+checkpoints/
+
+# raw console log
+runs/train_log.txt

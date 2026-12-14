@@ -1,0 +1,131 @@
+"""Step 2: train the U-Net and score it with Dice.
+
+Usage:
+    python train.py                    # default: 15 epochs at 128x128
+    python train.py --epochs 3         # quick smoke test
+    python train.py --base 32 --epochs 40   # bigger model, longer run (GPU recommended)
+"""
+
+import argparse
+import csv
+import time
+from pathlib import Path
+
+import matplotlib
+import torch
+from torch.utils.data import DataLoader
+
+from src.data import BrainMRIDataset, load_npz, patient_split
+from src.metrics import DiceBCELoss, dice_score, per_slice_dice, pixel_accuracy
+from src.model import UNet
+
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt  # noqa: E402
+
+
+@torch.no_grad()
+def evaluate(model, loader, device, threshold=0.5):
+    model.eval()
+    preds, trues = [], []
+    for x, y in loader:
+        p = (torch.sigmoid(model(x.to(device))) > threshold).cpu()
+        preds.append(p)
+        trues.append(y.bool())
+    pred, true = torch.cat(preds), torch.cat(trues)
+    has_tumor = true.flatten(1).any(1)
+    return {
+        "dice": dice_score(pred, true),
+        "dice_tumor_slices": float(per_slice_dice(pred[has_tumor], true[has_tumor]).mean()),
+        "accuracy": pixel_accuracy(pred, true),
+    }
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", default="data/lgg_128.npz")
+    ap.add_argument("--epochs", type=int, default=15)
+    ap.add_argument("--batch-size", type=int, default=16)
+    ap.add_argument("--lr", type=float, default=1e-3)
+    ap.add_argument("--base", type=int, default=16, help="U-Net width (16 = CPU friendly)")
+    ap.add_argument("--workers", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=42)
+    ap.add_argument("--out", default="runs")
+    args = ap.parse_args()
+
+    torch.manual_seed(args.seed)
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+    out = Path(args.out)
+    out.mkdir(exist_ok=True)
+    Path("checkpoints").mkdir(exist_ok=True)
+
+    images, masks, patients = load_npz(Path(args.data))
+    tr, va, te = patient_split(patients, seed=args.seed)
+    print(f"device: {device}")
+    print(f"split by patient -> train {len(tr)} slices | val {len(va)} | test {len(te)}")
+
+    train_dl = DataLoader(BrainMRIDataset(images, masks, tr, augment=True),
+                          batch_size=args.batch_size, shuffle=True, num_workers=args.workers)
+    val_dl = DataLoader(BrainMRIDataset(images, masks, va), batch_size=32, num_workers=args.workers)
+
+    # ---- The lesson: the "always no tumor" model ----
+    val_true = torch.from_numpy(masks[va]).bool()
+    lazy = torch.zeros_like(val_true)
+    print("\n'Always predict NO tumor' baseline on validation set:")
+    print(f"  pixel accuracy = {pixel_accuracy(lazy, val_true):.2%}   <- looks amazing")
+    print(f"  Dice           = {dice_score(lazy, val_true):.3f}     <- the truth: it finds nothing\n")
+
+    model = UNet(in_channels=3, out_channels=1, base=args.base).to(device)
+    print(f"U-Net parameters: {sum(p.numel() for p in model.parameters()):,}")
+    loss_fn = DiceBCELoss()
+    opt = torch.optim.AdamW(model.parameters(), lr=args.lr, weight_decay=1e-4)
+    sched = torch.optim.lr_scheduler.CosineAnnealingLR(opt, T_max=args.epochs)
+
+    history, best = [], -1.0
+    for epoch in range(1, args.epochs + 1):
+        model.train()
+        t0, total, n = time.time(), 0.0, 0
+        for x, y in train_dl:
+            x, y = x.to(device), y.to(device)
+            loss = loss_fn(model(x), y)
+            opt.zero_grad()
+            loss.backward()
+            opt.step()
+            total += loss.item() * len(x)
+            n += len(x)
+        sched.step()
+
+        m = evaluate(model, val_dl, device)
+        row = {"epoch": epoch, "train_loss": total / n, **m, "seconds": time.time() - t0}
+        history.append(row)
+        flag = ""
+        if m["dice"] > best:
+            best = m["dice"]
+            torch.save({"model": model.state_dict(), "base": args.base, "epoch": epoch,
+                        "val_dice": best, "seed": args.seed}, "checkpoints/best.pt")
+            flag = "  * saved best"
+        print(f"epoch {epoch:2d}/{args.epochs} | loss {row['train_loss']:.4f} | "
+              f"val Dice {m['dice']:.3f} | Dice on tumor slices {m['dice_tumor_slices']:.3f} | "
+              f"acc {m['accuracy']:.2%} | {row['seconds']:.0f}s{flag}")
+
+    with open(out / "history.csv", "w", newline="") as f:
+        w = csv.DictWriter(f, fieldnames=history[0].keys())
+        w.writeheader()
+        w.writerows(history)
+
+    ep = [h["epoch"] for h in history]
+    fig, ax = plt.subplots(1, 2, figsize=(11, 4))
+    ax[0].plot(ep, [h["train_loss"] for h in history], marker="o")
+    ax[0].set(title="Training loss (BCE + Dice)", xlabel="epoch")
+    ax[1].plot(ep, [h["dice"] for h in history], marker="o", label="val Dice")
+    ax[1].plot(ep, [h["accuracy"] for h in history], marker="o", label="val pixel accuracy")
+    ax[1].axhline(0, color="gray", ls="--", label="'no tumor' baseline Dice")
+    ax[1].set(title="Dice vs accuracy", xlabel="epoch", ylim=(-0.02, 1.02))
+    ax[1].legend()
+    fig.tight_layout()
+    fig.savefig(out / "curves.png", dpi=120)
+    print(f"\nBest val Dice: {best:.3f}  ->  checkpoints/best.pt")
+    print(f"Curves: {out / 'curves.png'}   Next: python predict.py")
+
+
+if __name__ == "__main__":
+    main()

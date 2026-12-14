@@ -1,0 +1,21 @@
+I built my first brain tumor detection model: a U-Net that outlines tumors in MRI scans.
+
+The biggest lesson: accuracy is the wrong score here. A tumor covers about 1% of the pixels in a scan, so a model that always says "no tumor" is 99% accurate and finds nothing. I scored the model with Dice instead, which only measures how well the predicted outline overlaps the doctor's outline. That do-nothing model scores 0.
+
+How it works:
+• The U-Net shrinks the scan to learn what a tumor looks like, then grows it back to full size
+• Skip connections carry the fine detail across, so the outlines stay sharp
+• It trains on a mix of cross-entropy and Dice
+
+Results on 11 patients the model never saw (400 scans):
+• Dice 0.84
+• 89.8% of scans classified correctly (vs 67% for "always no tumor")
+• 86% of tumor scans caught, 91% of healthy scans cleared
+
+Where it still struggles: very small tumors, and a few tiny false-alarm specks. Next up: full resolution, 3D volumes, and the BraTS dataset.
+
+Built with PyTorch on a laptop CPU, using the public LGG brain MRI dataset (Buda et al., 2019). A learning project, not a medical tool.
+
+Full write-up with scans and charts: https://claude.ai/artifact/HQMMoc1Svk5jmGXbHUyhNN
+
+#MachineLearning #DeepLearning #ComputerVision #MedicalImaging #PyTorch
