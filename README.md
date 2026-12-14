@@ -55,6 +55,11 @@ The same steps also exist as scripts: `prepare_data.py` → `train.py` → `pred
 | `site/` | Source of the write-up page; `make_images.py` redraws its scan pictures |
 | `linkedin/` | LinkedIn post text, post image, and a posting brief |
 
+## Contributors
+
+- [Mohamad Amara (@mohamadamara)](https://github.com/mohamadamara)
+- [@mohamedzer777-png](https://github.com/mohamedzer777-png)
+
 ## Data and credit
 
 LGG Segmentation Dataset: brain MRI of 110 patients from the TCGA-LGG collection (The Cancer Imaging Archive), with hand-drawn tumor masks.
