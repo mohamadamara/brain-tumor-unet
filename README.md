@@ -44,6 +44,15 @@ Open the notebook and run the cells from top to bottom. It downloads the dataset
 
 The same steps also exist as scripts: `prepare_data.py` → `train.py` → `predict.py`.
 
+## Tests
+
+The tests run on the CPU in a few seconds, use small synthetic data, and need no dataset download.
+
+```powershell
+pip install -r requirements-dev.txt
+python -m pytest
+```
+
 ## Project layout
 
 | Path | What it is |
@@ -51,6 +60,7 @@ The same steps also exist as scripts: `prepare_data.py` → `train.py` → `pred
 | `brain_tumor_unet.ipynb` | The whole project in one notebook |
 | `src/` | U-Net, Dice and loss, and the data loader, used by the scripts |
 | `prepare_data.py`, `train.py`, `predict.py` | Script version of the notebook |
+| `tests/` | Fast CPU tests for the split, data loader, Dice, loss and U-Net |
 | `runs/history.csv` | Validation scores for each training epoch |
 | `site/` | Source of the write-up page; `make_images.py` redraws its scan pictures |
 | `linkedin/` | LinkedIn post text, post image, and a posting brief |
