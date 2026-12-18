@@ -35,7 +35,7 @@ def main():
     model.eval()
 
     images, masks, patients = load_npz(Path(args.data))
-    _, _, te = patient_split(patients, seed=ckpt.get("seed", 42))
+    _, _, te = patient_split(patients, seed=ckpt.get("split_seed", ckpt.get("seed", 42)))
     dl = DataLoader(BrainMRIDataset(images, masks, te), batch_size=32)
 
     with torch.no_grad():
