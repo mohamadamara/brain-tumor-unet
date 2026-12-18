@@ -292,3 +292,64 @@ def test_predict_prefers_split_seed_over_training_seed(monkeypatch, tmp_path, ca
     predict.main()
     out = capsys.readouterr().out
     assert f"{_n_test_slices(patients, pair[1])} slices" in out and f"{_n_test_slices(patients, pair[0])} slices" not in out
+
+
+@pytest.fixture
+def restore_determinism():
+    yield
+    torch.use_deterministic_algorithms(False)
+    torch.backends.cudnn.benchmark = False
+
+
+def test_deterministic_flag_is_off_by_default_and_recorded(monkeypatch, tmp_path, restore_determinism):
+    ck, _ = _run_train(monkeypatch, tmp_path)
+    assert ck["deterministic"] is False and not torch.are_deterministic_algorithms_enabled()
+    assert json.loads((tmp_path / "runs" / "run_config.json").read_text())["deterministic"] is False
+
+
+def test_deterministic_training_is_bit_identical_and_recorded(monkeypatch, tmp_path, restore_determinism):
+    outs = []
+    for k in range(2):
+        (tmp_path / f"r{k}").mkdir()
+        ck, _ = _run_train(monkeypatch, tmp_path / f"r{k}", "--deterministic", "--seed", "7")
+        outs.append(ck)
+    assert torch.are_deterministic_algorithms_enabled()
+    for key, v in outs[0]["model"].items():
+        assert torch.equal(v, outs[1]["model"][key])
+    cfg = json.loads((tmp_path / "r1" / "runs" / "run_config.json").read_text())
+    assert outs[0]["deterministic"] is True and cfg["deterministic"] is True and cfg["args"]["seed"] == 7
+    assert cfg["total_seconds"] >= 0 and "torch" in cfg
+
+
+def test_multi_seed_run_uses_seeded_directories_and_summary(monkeypatch, tmp_path, restore_determinism):
+    path, patients = _experiment_dataset(tmp_path)
+    work = tmp_path / "work"
+    argv = lambda cmd: ["channel_replication", cmd, "--data", str(path), "--workdir", str(work), "--epochs", "1", "--base", "4",
+                        "--seeds", "1", "2", "--deterministic"]
+    monkeypatch.setattr(sys, "argv", argv("groups")); cr.main()
+    _run_in_process(monkeypatch)
+    monkeypatch.setattr(sys, "argv", argv("run")); cr.main()
+    for s in (1, 2):
+        ck = torch.load(work / f"augmented_G1_s{s}" / "checkpoints" / "best.pt", map_location="cpu")
+        assert ck["seed"] == s and ck["deterministic"] is True and ck["channel_repl_prob"] == 0.2
+    monkeypatch.setattr(sys, "argv", argv("evaluate")); cr.main()
+    summary = json.loads((work / "summary.json").read_text())
+    entry = summary["G1/identical/pooled_dice"]
+    assert entry["n_seeds"] == 2 and entry["baseline"]["sd"] is not None and 0 <= entry["seeds_augmented_better"] <= 2
+    assert not any(p in (work / "summary.json").read_text() + (work / "holdout_results.json").read_text() for p in set(patients))
+    # evaluation insists on matching metadata
+    monkeypatch.setattr(sys, "argv", argv("evaluate")[:-1])        # drops --deterministic
+    with pytest.raises(ValueError, match="deterministic"):
+        cr.main()
+
+
+def test_check_checkpoint_verifies_seed_and_determinism():
+    group = ["P1", "P2"]
+    ck = {"excluded_train_patients_sha256": patients_fingerprint(group), "split_seed": 42, "channel_repl_prob": 0.0,
+          "seed": 43, "deterministic": True}
+    cr.check_checkpoint(ck, group, "baseline", seed=43, deterministic=True)
+    with pytest.raises(ValueError, match="seed"):
+        cr.check_checkpoint(ck, group, "baseline", seed=44)
+    with pytest.raises(ValueError, match="deterministic"):
+        cr.check_checkpoint({**ck, "deterministic": False}, group, "baseline", seed=43, deterministic=True)
+    cr.check_checkpoint({k: v for k, v in ck.items() if k != "deterministic"}, group, "baseline", seed=43, deterministic=False)  # old ckpt

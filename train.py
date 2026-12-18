@@ -4,11 +4,14 @@ Usage:
     python train.py                    # default: 15 epochs at 128x128
     python train.py --epochs 3         # quick smoke test
     python train.py --base 32 --epochs 40   # bigger model, longer run (GPU recommended)
+    python train.py --deterministic    # bit-reproducible training (same seed -> same result on the same machine)
     python train.py --channel-repl-prob 0.2 # experimental channel-replication augmentation (see docs/)
 """
 
 import argparse
 import csv
+import json
+import os
 import time
 from pathlib import Path
 
@@ -55,16 +58,28 @@ def main():
                     help="experimental: chance of copying one random channel into all 3 (training only; 0 = off)")
     ap.add_argument("--exclude-train-patients", default=None,
                     help="text file, one patient ID per line, removed from TRAINING only (hold-out experiments)")
+    ap.add_argument("--deterministic", action="store_true",
+                    help="bit-reproducible training: deterministic kernels, no cuDNN autotuning (default off)")
     ap.add_argument("--out", default="runs")
     ap.add_argument("--ckpt-dir", default="checkpoints")
     args = ap.parse_args()
 
+    if args.deterministic:
+        # cuBLAS reads this when its first handle is created, so it must be set before any CUDA work
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cudnn.benchmark = False
     torch.manual_seed(args.seed)
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     ckpt_dir = Path(args.ckpt_dir)
     ckpt_dir.mkdir(parents=True, exist_ok=True)
+    run_start = time.time()
+    run_config = {"args": vars(args), "device": str(device), "torch": torch.__version__, "cuda": torch.version.cuda,
+                  "deterministic": args.deterministic,
+                  "cublas_workspace_config": os.environ.get("CUBLAS_WORKSPACE_CONFIG")}
+    (out / "run_config.json").write_text(json.dumps(run_config, indent=1))
 
     images, masks, patients = load_npz(Path(args.data))
     split_seed = args.seed if args.split_seed is None else args.split_seed
@@ -121,7 +136,7 @@ def main():
             best = m["dice"]
             torch.save({"model": model.state_dict(), "base": args.base, "epoch": epoch,
                         "val_dice": best, "seed": args.seed, "split_seed": split_seed,
-                        "channel_repl_prob": args.channel_repl_prob,
+                        "channel_repl_prob": args.channel_repl_prob, "deterministic": args.deterministic,
                         "excluded_train_patients_sha256": excluded_fp}, ckpt_dir / "best.pt")
             flag = "  * saved best"
         print(f"epoch {epoch:2d}/{args.epochs} | loss {row['train_loss']:.4f} | "
@@ -132,6 +147,10 @@ def main():
         w = csv.DictWriter(f, fieldnames=history[0].keys())
         w.writeheader()
         w.writerows(history)
+
+    run_config.update(total_seconds=round(time.time() - run_start, 1), best_val_dice=best,
+                      best_epoch=max(history, key=lambda h: h["dice"])["epoch"])
+    (out / "run_config.json").write_text(json.dumps(run_config, indent=1))
 
     ep = [h["epoch"] for h in history]
     fig, ax = plt.subplots(1, 2, figsize=(11, 4))
@@ -144,6 +163,7 @@ def main():
     ax[1].legend()
     fig.tight_layout()
     fig.savefig(out / "curves.png", dpi=120)
+    plt.close(fig)
     print(f"\nBest val Dice: {best:.3f}  ->  {ckpt_dir / 'best.pt'}")
     print(f"Curves: {out / 'curves.png'}   Next: python predict.py")
 
