@@ -60,6 +60,8 @@ python -m pytest
 | `brain_tumor_unet.ipynb` | The whole project in one notebook |
 | `src/` | U-Net, Dice and loss, and the data loader, used by the scripts |
 | `prepare_data.py`, `train.py`, `predict.py` | Script version of the notebook |
+| `docs/channel_replication.md` | Experimental augmentation for patients with identical MRI channels: results and how to reproduce |
+| `experiments/` | Hold-out experiment entry point for that augmentation |
 | `tests/` | Fast CPU tests for the split, data loader, Dice, loss and U-Net |
 | `runs/history.csv` | Validation scores for each training epoch |
 | `site/` | Source of the write-up page; `make_images.py` redraws its scan pictures |
