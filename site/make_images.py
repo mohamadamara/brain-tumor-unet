@@ -1,28 +1,26 @@
-"""Renders the test-set scan tiles used on the project page (site/img/*.png)."""
+"""Renders the test-set scan tiles used on the project page (site/img/*.png) with the improved model."""
 import json
+import os
 from pathlib import Path
 
 import numpy as np
 import torch
 from PIL import Image
-from torch.utils.data import DataLoader
 
 import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from src.data import BrainMRIDataset, load_npz, patient_split  # noqa: E402
+from predict_best import segment  # noqa: E402
+from src.data import load_npz, patient_split  # noqa: E402
 from src.metrics import per_slice_dice  # noqa: E402
-from src.model import UNet  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "site" / "img"
 OUT.mkdir(parents=True, exist_ok=True)
 
-ck = torch.load(ROOT / "checkpoints/best.pt", map_location="cpu")
-model = UNet(base=ck["base"]); model.load_state_dict(ck["model"]); model.eval()
+os.chdir(ROOT)
 images, masks, patients = load_npz(ROOT / "data/lgg_128.npz")
-_, _, te = patient_split(patients, seed=ck.get("seed", 42))
-with torch.no_grad():
-    pred = torch.cat([(torch.sigmoid(model(x)) > 0.5) for x, _ in DataLoader(BrainMRIDataset(images, masks, te), batch_size=32)])[:, 0].numpy()
+_, _, te = patient_split(patients, seed=42)
+pred = segment(images[te], patients[te])
 true = masks[te].astype(bool)
 sd = per_slice_dice(torch.from_numpy(pred).unsqueeze(1), torch.from_numpy(true).unsqueeze(1)).numpy()
 has = true.reshape(len(true), -1).any(1)
@@ -55,5 +53,5 @@ for n, k in enumerate(picks + extra):
     Image.fromarray((rgb * 255).astype(np.uint8)).save(OUT / name, optimize=True)
     kind = "tumor" if has[k] else ("cleared" if not p_has[k] else "false alarm")
     tiles.append({"file": name, "kind": kind, "dice": round(float(sd[k]), 2),
-                  "tumor_pct": round(float(true[k].mean() * 100), 2), "patient": str(patients[te[k]])})
+                  "tumor_px": int(true[k].sum()), "pred_px": int(pred[k].sum())})
 print(json.dumps(tiles, indent=1))

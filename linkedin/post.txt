@@ -1,4 +1,4 @@
-I built my first brain tumor detection model: a U-Net that outlines tumors in MRI scans.
+I built my first brain tumor detection model: a U-Net that outlines tumors in MRI scans. Then I found out what its score was hiding.
 
 The biggest lesson: accuracy is the wrong score here. A tumor covers about 1% of the pixels in a scan, so a model that always says "no tumor" is 99% accurate and finds nothing. I scored the model with Dice instead, which only measures how well the predicted outline overlaps the doctor's outline. That do-nothing model scores 0.
 
@@ -7,15 +7,19 @@ How it works:
 • Skip connections carry the fine detail across, so the outlines stay sharp
 • It trains on a mix of cross-entropy and Dice
 
-Results on 11 patients the model never saw (400 scans):
-• Dice 0.84
-• 89.8% of scans classified correctly (vs 67% for "always no tumor")
-• 86% of tumor scans caught, 91% of healthy scans cleared
+My first version scored 0.84 overall, but that hid a problem: it failed almost completely on 2 of the 11 test patients. On separate validation patients I found two weak spots: brightness that varies a lot between patients, and missing MRI sequences. So I evened out the brightness, trained the model to cope with missing sequences, varied the training images more, and averaged two models.
 
-Where it still struggles: very small tumors, and a few tiny false-alarm specks. Next up: full resolution, 3D volumes, and the BraTS dataset.
+Results on 11 patients the model never saw (400 scans):
+• Dice 0.89, up from 0.84
+• 96.3% of scans classified correctly (vs 67% for "always no tumor")
+• 91.6% of tumor scans caught, 98.5% of healthy scans cleared
+• False alarms down from 23 to 4
+
+Where it still struggles: small tumors, and two patients who score well below the rest. Next up: full resolution, a pretrained encoder, and the BraTS dataset.
 
 Built with PyTorch on a laptop CPU, using the public LGG brain MRI dataset (Buda et al., 2019). A learning project, not a medical tool.
 
+Code: https://github.com/mohamadamara/brain-tumor-unet
 Full write-up with scans and charts: https://claude.ai/artifact/HQMMoc1Svk5jmGXbHUyhNN
 
 #MachineLearning #DeepLearning #ComputerVision #MedicalImaging #PyTorch

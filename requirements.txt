@@ -7,3 +7,4 @@ tqdm
 huggingface_hub
 pyarrow
 ipykernel
+scipy

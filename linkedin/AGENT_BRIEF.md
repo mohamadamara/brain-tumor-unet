@@ -20,7 +20,10 @@ Publish the text in `post.txt` on the owner's LinkedIn profile, with `post_image
 Related project files, one folder up:
 - `brain_tumor_unet.ipynb`: the whole project in one notebook (data, U-Net, Dice, training, results).
 - `site/`: the source of the online write-up page.
-- `checkpoints/best.pt`: the trained model.
+- `predict_best.py` and `runs/test_results.json`: the script that scores the improved model, and its saved scores.
+- The trained models are only on the owner's computer (`checkpoints/`), not on GitHub.
+
+**Code link used in the post (already public):** https://github.com/mohamadamara/brain-tumor-unet
 
 **Write-up link used in the post:** https://claude.ai/artifact/HQMMoc1Svk5jmGXbHUyhNN
 
@@ -44,7 +47,7 @@ Stop and ask the owner to do these. Do not try to do them yourself.
 3. Paste the full contents of `post.txt` into the text box. Check that:
    - the line breaks and the "•" bullets survived;
    - the hashtags at the end are intact;
-   - LinkedIn didn't cut anything off. The text is about 1,300 characters; the limit is 3,000.
+   - LinkedIn didn't cut anything off. The text is about 1,800 characters; the limit is 3,000.
 4. Attach the image: click the **photo / media** icon, choose `post_image.png` from this folder, then click **Next** or **Done**.
    - The image replaces the link preview card. That's fine: the link stays clickable in the text.
 5. Leave the audience setting on **Anyone**, unless the owner asks for **Connections only**.
@@ -69,9 +72,9 @@ Stop and ask the owner to do these. Do not try to do them yourself.
 
 ## 6. If the owner wants changes
 
-- **Shorter version:** keep the opening line, the "accuracy is the wrong score" paragraph, the 3 result bullets, the disclaimer line, the link and the hashtags. Drop "How it works" and "Where it still struggles".
+- **Shorter version:** keep the opening line, the "accuracy is the wrong score" paragraph, the 4 result bullets, the disclaimer line, the links and the hashtags. Drop "How it works", the "My first version" paragraph and "Where it still struggles".
 - **Different tone:** fine, but keep every number and the disclaimer exactly as they are.
-- **No link:** remove the link line and add "Happy to share the code, just ask." in its place.
+- **No write-up link:** remove that line and keep the code link.
 
 ---
 
@@ -88,24 +91,35 @@ Use only these facts when you answer. If a question isn't covered here, say so a
 **Split (by patient, so no person is in two sets)**
 - Train: 88 patients, 3,133 slices. Validation: 11 patients, 396 slices. Test: 11 patients, 400 slices.
 
-**Model and training**
-- U-Net with 4 down steps and 4 up steps (128 → 8 → 128 pixels), skip connections at every level, 1,942,577 parameters.
-- Loss: ½ binary cross-entropy + ½ (1 − soft Dice).
-- AdamW, learning rate 0.001 with cosine decay, batch 16, flip and brightness augmentation.
-- 14 epochs on a laptop CPU, about 3½ minutes each. The best model was from epoch 9 (validation Dice 0.743).
+**Model and training (the improved model, which the post is about)**
+- Two U-Nets, averaged. Each has 4 down steps and 4 up steps (128 → 8 → 128 pixels), skip connections at every level, and about 1.94 million parameters. One of them also sees the slices above and below; on its own that did not help.
+- Loss: ½ binary cross-entropy + ½ (1 − soft Dice). AdamW, one-cycle learning rate (peak 0.002), batch 16, 20 epochs per model on a laptop CPU.
+- Changes from the first version: brightness rescaled per patient, training that imitates missing MRI sequences, more image variation (rotation, zoom, shift, contrast), averaged weights, two models with a left/right flip, and specks under 20 voxels removed. They were tested together, so nobody can say how much each one helped.
+- Settings were chosen on the validation patients (Dice 0.743 → 0.868), then scored on the test patients.
 
 **Test results (11 unseen patients, 400 scans)**
-- Dice, all test pixels pooled: **0.842**.
-- Mean Dice on the slices that contain a tumor: **0.711**.
-- Pixel accuracy: **99.66%**. The "always no tumor" model gets **99.03%**, which is why accuracy is misleading here.
-- Per-scan: **89.75%** of scans right (vs **67.25%** for "always no tumor"); 113 of 131 tumor scans caught (**86.3%**); 246 of 269 healthy scans cleared (**91.4%**); 18 missed, 23 false alarms.
-- Weak spots: very small tumors (the worst miss covers 0.13% of the slice). 11 of the 23 false alarms are specks under 40 pixels.
+
+| | First version | Improved |
+|---|---:|---:|
+| Dice, all test pixels pooled | 0.842 | **0.894** |
+| Mean Dice per patient | 0.695 | **0.829** |
+| Worst patient | 0.00 | **0.45** |
+| Mean Dice on slices with a tumor | 0.711 | **0.778** |
+| Scans right ("always no tumor": 67.25%) | 89.75% | **96.25%** |
+| Tumor scans caught (of 131) | 113 (86.3%) | **120 (91.6%)** |
+| Healthy scans cleared (of 269) | 246 (91.4%) | **265 (98.5%)** |
+| Missed / false alarms | 18 / 23 | **11 / 4** |
+| Share of tumor pixels found (recall) | **92%** | 90% |
+
+- Pixel accuracy: **99.79%**. The "always no tumor" model gets **99.03%**, which is why accuracy is misleading here.
+- The first version failed almost completely on 2 of the 11 test patients (Dice 0.00 and 0.01). They now score 0.60 and 0.45. All 11 patients improved.
+- Weak spots: all 11 missed scans have tumors of 110 pixels or fewer (the typical tumor scan has 415). One of the 4 false alarms is large (840 pixels).
 
 **Honest limits**
-- Small test set (11 patients) and a single training run, so the numbers could move a few points with another split.
-- 2D slices at half resolution. Not validated clinically. Not a medical device.
+- Small test set (11 patients): resampling them puts Dice between 0.86 and 0.92. Each model was trained once.
+- Half resolution. Not validated clinically. Not a medical device.
 
-**Next steps the owner has mentioned:** full 256 × 256 resolution, a wider network, Dice per patient in 3D, and the BraTS dataset.
+**Next steps the owner has mentioned:** full 256 × 256 resolution, a pretrained encoder, and the BraTS dataset.
 
 ---
 

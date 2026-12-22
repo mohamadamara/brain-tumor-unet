@@ -9,3 +9,6 @@ checkpoints/
 
 # raw console log
 runs/train_log.txt
+
+# scan pictures from the scoring scripts (the README uses docs/results.png)
+runs/predictions*.png

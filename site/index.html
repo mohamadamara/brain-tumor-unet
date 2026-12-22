@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brain tumor U-Net</title>
-<meta name="claude:search" content="A project write-up of a U-Net model that outlines brain tumors in MRI scans, scored with the Dice coefficient instead of accuracy. It shows real test scans with found, missed and false-alarm regions on a dark film strip, training curves, a U-Net diagram, a confusion matrix and the full setup. Also known as a medical image segmentation case study or deep learning portfolio post.">
+<meta name="claude:search" content="A project write-up of a U-Net model that outlines brain tumors in MRI scans, scored with the Dice coefficient instead of accuracy. It shows real test scans with found, missed and false-alarm regions on a dark film strip, each test patient's score before and after the model was improved, a U-Net diagram, a confusion matrix and the full setup. Also known as a medical image segmentation case study or deep learning portfolio post.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;700;800&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
@@ -30,9 +30,9 @@ p{margin:0 0 12px;max-width:68ch}
 .wrap{max-width:1240px;margin:0 auto}
 .lead{font-size:19px;color:var(--muted);max-width:60ch}
 .figs{display:grid;grid-template-columns:repeat(auto-fit,minmax(11em,1fr));gap:0;margin-top:28px;border-top:2px solid var(--ink)}
-.figs div{padding:14px 16px 4px 0;border-right:1px solid var(--line);padding-left:16px}
-.figs div:first-child{padding-left:0}
-.figs div:last-child{border-right:0}
+.figs>div{padding:14px 16px 4px 0;border-right:1px solid var(--line);padding-left:16px}
+.figs>div:first-child{padding-left:0}
+.figs>div:last-child{border-right:0}
 .fig-n{font-size:clamp(34px,4.4vw,48px);font-weight:800;line-height:1;white-space:nowrap}
 .fig-l{font-size:15px;color:var(--muted);margin-top:6px}
 .film{background:var(--film);color:#e9ebef}
@@ -57,6 +57,9 @@ svg text{font:14px "Source Sans 3",system-ui,sans-serif;fill:var(--ink);paint-or
 .track{height:18px;background:color-mix(in srgb,var(--line) 60%,transparent)}
 .bar{height:100%;background:var(--ink)}
 .bar.lazy{background:repeating-linear-gradient(135deg,var(--muted) 0 3px,transparent 3px 7px)}
+.bar.old{background:var(--muted)}
+.pt{position:relative;margin-bottom:7px}.pt i{position:absolute;top:-3px;bottom:-3px;width:3px;margin-left:-1px;background:var(--fa)}
+#pts .row{grid-template-columns:2em minmax(0,1fr) 7em}
 .row .v{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;font-weight:600}
 .note{font-size:15px;color:var(--muted)}
 .cm{display:grid;grid-template-columns:auto minmax(0,1fr) minmax(0,1fr);gap:6px;font-size:15px;margin-top:8px}
@@ -80,7 +83,7 @@ pre{overflow-x:auto;background:var(--panel);border:1px solid var(--line);padding
 .foot{border-top:1px solid var(--line);font-size:15px;color:var(--muted)}
 a{color:inherit;text-underline-offset:3px}
 @media(max-width:860px){.two{grid-template-columns:minmax(0,1fr)}}
-@media(max-width:700px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.figs div{border-right:0;padding-left:0;border-bottom:1px solid var(--line)}}
+@media(max-width:700px){.strip{grid-template-columns:repeat(2,minmax(0,1fr))}.figs>div{border-right:0;padding-left:0;border-bottom:1px solid var(--line)}}
 @media(max-width:600px){table{font-size:15px}th{width:7em}.row{grid-template-columns:6.5em minmax(0,1fr) 3.8em}}
 @media(prefers-reduced-motion:no-preference){.bar{animation:grow .9s ease-out both}@keyframes grow{from{width:0}}}
 </style>
@@ -88,13 +91,13 @@ a{color:inherit;text-underline-offset:3px}
 <body>
 <header class="band">
  <div class="wrap">
-  <h1>A U-Net that finds 86% of brain-tumor scans</h1>
+  <h1>A U-Net that finds 92% of brain-tumor scans</h1>
   <p class="lead">I trained a U-Net to outline tumors in brain MRI. It learned from 88 patients and was tested on 11 it had never seen. I scored it with Dice, because accuracy can't tell it apart from a model that does nothing.</p>
   <div class="figs">
-   <div><div class="fig-n">0.84</div><div class="fig-l">Test Dice (outline overlap, 1.0 = perfect)</div></div>
-   <div><div class="fig-n">89.8%</div><div class="fig-l">Scans classified right, vs 67.3% for "always no tumor"</div></div>
-   <div><div class="fig-n">86%</div><div class="fig-l">Tumor scans caught (113 of 131)</div></div>
-   <div><div class="fig-n">91%</div><div class="fig-l">Healthy scans cleared (246 of 269)</div></div>
+   <div><div class="fig-n">0.89</div><div class="fig-l">Test Dice (outline overlap, 1.0 = perfect), up from 0.84 in my first version</div></div>
+   <div><div class="fig-n">96.3%</div><div class="fig-l">Scans classified right, vs 67.3% for "always no tumor"</div></div>
+   <div><div class="fig-n">92%</div><div class="fig-l">Tumor scans caught (120 of 131)</div></div>
+   <div><div class="fig-n">98.5%</div><div class="fig-l">Healthy scans cleared (265 of 269)</div></div>
   </div>
  </div>
 </header>
@@ -117,10 +120,26 @@ a{color:inherit;text-underline-offset:3px}
    <p class="note" style="margin-top:12px">Measured on the test set: 400 scans from 11 patients. Striped bar: the model that always says "no tumor".</p>
   </div>
   <div class="panel">
-   <h3>Training: validation scores per epoch</h3>
-   <div class="fig" id="curve" role="img" aria-label="Line chart: pixel accuracy stays flat near 99 percent for all 14 epochs while Dice rises from 0.42 to a best of 0.74 at epoch 9."></div>
-   <p class="note" style="margin:8px 0 0">Validation set: 396 scans from 11 other patients. The best model (epoch 9) was kept.</p>
+   <h3>Dice for each of the 11 test patients</h3>
+   <div id="pts"></div>
+   <p class="note" style="margin:10px 0 0">Bar: improved model. Red mark: my first model, which found almost nothing in two patients. Its overall 0.84 hid that.</p>
   </div>
+ </div>
+</section>
+
+<section class="band" aria-labelledby="t-new" style="padding-top:0">
+ <div class="wrap two">
+  <div>
+   <h2 id="t-new">What changed in the improved model</h2>
+   <p>I tested the changes together, so I can't say how much each one helped. All choices were made on 11 separate validation patients, where Dice went from 0.74 to 0.87.</p>
+   <p class="note">Showing the model the slices above and below did not help on its own.</p>
+  </div>
+  <ul>
+   <li><b>Even brightness.</b> Scan brightness varied up to four times between patients. Each patient's scan is now rescaled the same way.</li>
+   <li><b>Missing sequences.</b> Ten patients have a copy of FLAIR where another MRI sequence was missing. Training now imitates that.</li>
+   <li><b>More varied training images.</b> Rotation, zoom, shift and contrast changes.</li>
+   <li><b>Two models averaged,</b> each also run on the mirrored scan. Tiny specks (under 20 connected voxels) are dropped.</li>
+  </ul>
  </div>
 </section>
 
@@ -133,7 +152,7 @@ a{color:inherit;text-underline-offset:3px}
     <li><b>Grow back.</b> The decoder doubles the size four times, back to one prediction per pixel.</li>
     <li><b>Skip connections</b> copy the encoder's sharp, full-detail maps straight across to the decoder at the same size, so the outlines come out crisp instead of blurry.</li>
    </ul>
-   <p class="note">1,942,577 parameters. Input: 3 MRI sequences (pre-contrast, FLAIR, post-contrast). Output: a tumor probability for every pixel.</p>
+   <p class="note">About 1.94 million parameters in each of the two networks. Input: 3 MRI sequences (pre-contrast, FLAIR, post-contrast). Output: a tumor probability for every pixel.</p>
   </div>
   <div class="panel">
    <div class="fig uf" id="unet" role="img" aria-label="U-Net diagram: five encoder blocks shrink from 128 to 8 pixels, the decoder grows back to 128, with skip connections across each level."></div>
@@ -144,16 +163,17 @@ a{color:inherit;text-underline-offset:3px}
 <section class="band" aria-labelledby="t-err" style="padding-top:0">
  <div class="wrap two">
   <div>
-   <h2 id="t-err">It misses the smallest tumors and flags specks</h2>
-   <p><b>18 missed tumor scans.</b> The worst miss in the strip above is a tumor covering 0.13% of the slice, about 21 pixels at this resolution. Large tumors are outlined with Dice above 0.9.</p>
-   <p><b>23 false alarms.</b> 11 of them are specks smaller than 40 pixels. Ignoring anything under a minimum size trades a few false alarms for a few more misses; at 10 pixels the false alarms fall to 21 and the catches to 112.</p>
+   <h2 id="t-err">It still misses small tumors</h2>
+   <p><b>11 missed tumor scans,</b> down from 18. Every one is small: 110 pixels or fewer at this resolution, when the typical tumor scan has 415.</p>
+   <p><b>4 false alarms,</b> down from 23. Three are under 130 pixels, but one is large (840 pixels).</p>
+   <p><b>Two patients stay well behind the rest,</b> with Dice of 0.45 and 0.60. The improved model also marks slightly less of the total tumor area than the first one did (90% against 92%), in exchange for far fewer false marks.</p>
   </div>
   <div>
    <h3>Per-scan results on the test set</h3>
    <div class="cm">
     <span></span><span class="h">Says: no tumor</span><span class="h">Says: tumor</span>
-    <span class="r">No tumor</span><div class="cell good"><b>246</b>cleared</div><div class="cell bad"><b>23</b>false alarm</div>
-    <span class="r">Tumor</span><div class="cell miss"><b>18</b>missed</div><div class="cell good"><b>113</b>caught</div>
+    <span class="r">No tumor</span><div class="cell good"><b>265</b>cleared</div><div class="cell bad"><b>4</b>false alarm</div>
+    <span class="r">Tumor</span><div class="cell miss"><b>11</b>missed</div><div class="cell good"><b>120</b>caught</div>
    </div>
   </div>
  </div>
@@ -166,17 +186,17 @@ a{color:inherit;text-underline-offset:3px}
    <div class="scroll"><table>
     <tr><th>Data</th><td>LGG Segmentation Dataset: 110 patients, 3,929 MRI slices, 1,373 with tumor, masks drawn by hand</td></tr>
     <tr><th>Split</th><td>By patient, so no person is in two sets: 88 train (3,133 slices), 11 validation (396), 11 test (400)</td></tr>
-    <tr><th>Input</th><td>128 × 128 pixels, 3 channels; left-right flips and brightness jitter while training</td></tr>
+    <tr><th>Input</th><td>128 × 128 pixels, 3 MRI sequences, rescaled per patient. One of the two models also sees the slices above and below.</td></tr>
     <tr><th>Loss</th><td>½ binary cross-entropy + ½ (1 − soft Dice)</td></tr>
-    <tr><th>Training</th><td>AdamW, learning rate 0.001 with cosine decay, batch 16, 14 epochs on a laptop CPU (about 3½ minutes each)</td></tr>
-    <tr><th>Scoring</th><td>Probability above 0.5 = tumor pixel. Dice pooled over all test pixels. A scan counts as "tumor" if any pixel is marked.</td></tr>
+    <tr><th>Training</th><td>AdamW with a one-cycle learning rate (peak 0.002), batch 16, 20 epochs per model on a laptop CPU, weights averaged over training</td></tr>
+    <tr><th>Scoring</th><td>Average probability above 0.5 = tumor pixel. Dice pooled over all test pixels. A scan counts as "tumor" if any pixel is marked.</td></tr>
    </table></div>
   </div>
   <div>
    <h2>Limits and next steps</h2>
    <ul>
-    <li>The test set is 11 patients and this is a single training run, so expect these numbers to move a few points with a different split.</li>
-    <li>It works on 2D slices at half resolution. Next: full 256 × 256, a wider network, and Dice per patient across the whole 3D volume.</li>
+    <li>The test set is only 11 patients. Resampling them puts Dice between 0.86 and 0.92, and each model was trained once.</li>
+    <li>It works on 2D slices at half resolution. Next: full 256 × 256, and an encoder pretrained on ordinary photos.</li>
     <li>Next dataset: BraTS, which is 3D and splits the tumor into core, swelling and enhancing regions.</li>
     <li>A learning project, not a medical device.</li>
    </ul>
@@ -187,13 +207,15 @@ a{color:inherit;text-underline-offset:3px}
 <section class="band" aria-labelledby="t-run" style="padding-top:0">
  <div class="wrap">
   <h2 id="t-run">Run it</h2>
-  <p>Everything lives in one Jupyter notebook, <code>brain_tumor_unet.ipynb</code>, written in PyTorch.</p>
+  <p>Code: <a href="https://github.com/mohamadamara/brain-tumor-unet">github.com/mohamadamara/brain-tumor-unet</a>. Everything is in one Jupyter notebook, <code>brain_tumor_unet.ipynb</code>, written in PyTorch.</p>
   <div class="codebox">
    <button class="copy" id="copy" type="button">Copy</button>
-<pre id="cmds">python -m venv .venv
+<pre id="cmds">git clone https://github.com/mohamadamara/brain-tumor-unet
+cd brain-tumor-unet
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
-pip install numpy pillow matplotlib tqdm huggingface_hub pyarrow ipykernel
+pip install -r requirements.txt
 # then open brain_tumor_unet.ipynb and run the cells top to bottom</pre>
   </div>
  </div>
@@ -208,50 +230,28 @@ pip install numpy pillow matplotlib tqdm huggingface_hub pyarrow ipykernel
 <script>
 {
 const scans=[
- {f:"scan1.png",d:"0.00",t:"tiny tumor, missed"},
- {f:"scan2.png",d:"0.66",t:"small tumor"},
- {f:"scan3.png",d:"0.84",t:"tumor"},
- {f:"scan4.png",d:"0.87",t:"tumor"},
- {f:"scan5.png",d:"0.91",t:"large tumor"},
- {f:"scan6.png",d:"0.96",t:"large tumor"},
+ {f:"scan1.png",d:"0.00",t:"small tumor, missed"},
+ {f:"scan2.png",d:"0.75",t:"tumor"},
+ {f:"scan3.png",d:"0.87",t:"tumor"},
+ {f:"scan4.png",d:"0.91",t:"large tumor"},
+ {f:"scan5.png",d:"0.94",t:"large tumor"},
+ {f:"scan6.png",d:"0.98",t:"tumor"},
  {f:"scan7.png",d:null,t:"no tumor, cleared"},
  {f:"scan8.png",d:null,t:"no tumor, false alarm"}];
 document.getElementById("strip").innerHTML=scans.map(s=>`<figure class="frame"><img src="img/${s.f}" alt="MRI slice: ${s.t}" width="256" height="256" loading="lazy"><figcaption><span>${s.t}</span>${s.d?`<b>Dice ${s.d}</b>`:""}</figcaption></figure>`).join("");
 
 const cmp=[
- {m:"Pixel accuracy",lazy:99.03,unet:99.66,fmt:v=>v.toFixed(2)+"%",max:100},
- {m:"Dice",lazy:0,unet:0.842,fmt:v=>v.toFixed(2),max:1},
- {m:"Per-scan accuracy",lazy:67.25,unet:89.75,fmt:v=>v.toFixed(1)+"%",max:100}];
+ {m:"Pixel accuracy",lazy:99.03,first:99.66,unet:99.79,fmt:v=>v.toFixed(2)+"%",max:100},
+ {m:"Dice",lazy:0,first:0.842,unet:0.894,fmt:v=>v.toFixed(2),max:1},
+ {m:"Per-scan accuracy",lazy:67.25,first:89.75,unet:96.25,fmt:v=>(v+1e-9).toFixed(1)+"%",max:100}];
 document.getElementById("cmp").innerHTML=cmp.map(c=>`<div><h3>${c.m}</h3>
 <div class="row"><span>Always "no"</span><div class="track"><div class="bar lazy" style="width:${c.lazy/c.max*100}%"></div></div><span class="v">${c.fmt(c.lazy)}</span></div>
-<div class="row"><span>U-Net</span><div class="track"><div class="bar" style="width:${c.unet/c.max*100}%"></div></div><span class="v">${c.fmt(c.unet)}</span></div></div>`).join("");
+<div class="row"><span>First U-Net</span><div class="track"><div class="bar old" style="width:${c.first/c.max*100}%"></div></div><span class="v">${c.fmt(c.first)}</span></div>
+<div class="row"><span>Improved</span><div class="track"><div class="bar" style="width:${c.unet/c.max*100}%"></div></div><span class="v">${c.fmt(c.unet)}</span></div></div>`).join("");
 
-const dice=[.424,.406,.436,.577,.573,.657,.730,.730,.743,.692,.710,.727,.718,.738];
-const dts=[.359,.363,.284,.374,.382,.444,.508,.520,.568,.514,.549,.564,.539,.587];
-const acc=[.9828,.9824,.9928,.9938,.9932,.9944,.9955,.9953,.9951,.9951,.9954,.9955,.9955,.9956];
-const curve=document.getElementById("curve");
-const drawCurve=()=>{
- const W=curve.clientWidth,H=curve.clientHeight,narrow=W<520;
- const mL=34,mR=narrow?78:150,mT=14,mB=30,n=dice.length;
- const x=i=>mL+i*(W-mL-mR)/(n-1),y=v=>mT+(1-v)*(H-mT-mB);
- const path=a=>a.map((v,i)=>(i?"L":"M")+x(i).toFixed(1)+","+y(v).toFixed(1)).join("");
- let g="";
- for(const v of [0,.25,.5,.75,1])g+=`<line x1="${mL}" x2="${W-mR}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${mL-6}" y="${y(v)+5}" text-anchor="end">${v}</text>`;
- for(let i=0;i<n;i++)if(!narrow||i%2===0)g+=`<text x="${x(i)}" y="${H-8}" text-anchor="middle">${i+1}</text>`;
- const b=8;
- g+=`<line x1="${x(b)}" x2="${x(b)}" y1="${y(dice[b])}" y2="${y(0)}" stroke="var(--gold)" stroke-dasharray="3 4"/>`;
- g+=`<path d="${path(acc)}" fill="none" stroke="var(--muted)" stroke-width="2.5"/>`;
- g+=`<path d="${path(dts)}" fill="none" stroke="var(--ink)" stroke-width="1.5" stroke-dasharray="5 4"/>`;
- g+=`<path d="${path(dice)}" fill="none" stroke="var(--ink)" stroke-width="3.5"/>`;
- g+=`<circle cx="${x(b)}" cy="${y(dice[b])}" r="6" fill="var(--gold)" stroke="var(--panel)" stroke-width="2"/>`;
- g+=`<text x="${x(b)}" y="${y(.12)}" text-anchor="middle">best, epoch 9</text>`;
- const e=W-mR+8;
- g+=`<text x="${e}" y="${y(acc[n-1])+5}">${narrow?"acc":"pixel accuracy"}</text>`;
- g+=`<text x="${e}" y="${y(dice[n-1])+2}" font-weight="600">Dice</text>`;
- g+=`<text x="${e}" y="${y(dts[n-1])+10}">${narrow?"tumor":"Dice, tumor scans"}</text>`;
- curve.innerHTML=`<svg aria-hidden="true">${g}</svg>`;
-};
-const roCurve=new ResizeObserver(drawCurve);roCurve.observe(curve);
+// first model -> improved model, one pair per test patient
+const pts=[[.00,.60],[.01,.45],[.77,.86],[.82,.84],[.82,.93],[.83,.90],[.84,.88],[.86,.89],[.87,.92],[.90,.91],[.93,.95]];
+document.getElementById("pts").innerHTML=pts.map(([a,b],i)=>`<div class="row"><span>${i+1}</span><div class="track pt"><div class="bar" style="width:${b*100}%"></div><i style="left:${a*100}%"></i></div><span class="v">${a.toFixed(2)} → ${b.toFixed(2)}</span></div>`).join("");
 
 const unet=document.getElementById("unet");
 const lv=[{s:128,c:16},{s:64,c:32},{s:32,c:64},{s:16,c:128},{s:8,c:256}];
