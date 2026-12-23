@@ -67,9 +67,24 @@ python compare_val.py checkpoints/best_s1.pt checkpoints/single_s1.pt
 python predict_best.py
 ```
 
+### Training on an NVIDIA GPU (optional)
+
+`train_best.py` uses the CPU unless told otherwise. With a CUDA build of PyTorch (pick the command for your driver on [pytorch.org](https://pytorch.org/get-started/locally/)):
+
+```powershell
+python train_best.py --context 3 --name gpu_s1 --device cuda
+```
+
+- Use a new `--name`: a run overwrites `checkpoints/<name>.pt` and `runs/<name>.csv`.
+- Data preparation and augmentation stay on the CPU, so the random draws are the same on both devices. The model, loss, EMA and validation run on the GPU.
+- Checkpoints are saved with CPU tensors and load on machines without a GPU. `compare_val.py` and `predict_best.py` still run on the CPU.
+- GPU results are close to CPU results but not identical, and two GPU runs with the same seed can differ.
+
+Speed on one laptop (RTX 4060 Laptop 8 GB, 14 CPU threads, batch 16, training slices only): a training step including data preparation was **3.7x to 5.6x** faster on the GPU, from two short measurements under different power conditions. One full 20-epoch run (`--context 3`, seed 1, on mains power) took 8.6 minutes, about 25 s per epoch including validation, with a peak of 398 MiB of GPU memory allocated (660 MiB reserved). Its final validation Dice was 0.854; the committed CPU run with the same settings ended at 0.853 (`runs/best_s1.csv`). That is one seed each: the speedup says nothing about model quality, and the test set was not scored.
+
 ## Tests
 
-The tests run on the CPU in a few seconds, use small synthetic data, and need no dataset download.
+The tests use small synthetic data and need no dataset download. The GPU tests are skipped on machines without CUDA.
 
 ```powershell
 pip install -r requirements-dev.txt

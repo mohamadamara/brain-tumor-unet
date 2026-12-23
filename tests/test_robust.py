@@ -1,8 +1,10 @@
+import copy
+
 import numpy as np
 import pytest
 import torch
 
-from src.robust import FLAIR, augment, neighbour_table, normalize_volumes, remove_small_blobs, report
+from src.robust import FLAIR, augment, neighbour_table, normalize_volumes, predict_probs, remove_small_blobs, report
 
 
 def test_normalisation_is_per_patient_and_removes_brightness():
@@ -62,3 +64,69 @@ def test_train_best_runs_and_its_checkpoint_segments(synthetic_data, monkeypatch
     assert (ck["epoch"], ck["context"], ck["split_seed"]) == (2, 3, 42)
     out = predict_best.segment(images, patients, ["checkpoints/t.pt"])
     assert out.shape == masks.shape and out.dtype == bool
+
+
+def run_train_best(data, tmp_path, monkeypatch, name, *extra):
+    import sys
+
+    import train_best
+
+    images, masks, patients = data
+    np.savez(tmp_path / "d.npz", images=images, masks=masks, patients=patients)
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(sys, "argv", ["train_best.py", "--data", "d.npz", "--epochs", "1", "--base", "4",
+                                      "--batch-size", "4", "--name", name, *extra])
+    train_best.main()
+    return torch.load(f"checkpoints/{name}.pt", weights_only=True)  # no map_location on purpose
+
+
+@pytest.mark.parametrize("device", ["cuda", "cuda:0", "mps", "gpu"])
+def test_train_best_rejects_a_device_it_cannot_use(device, synthetic_data, monkeypatch, tmp_path, capsys):
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+    with pytest.raises(SystemExit):
+        run_train_best(synthetic_data, tmp_path, monkeypatch, "t", "--device", device)
+    err = capsys.readouterr().err
+    assert "--device" in err and "unrecognized" not in err
+    assert not (tmp_path / "checkpoints").exists()
+
+
+def test_train_best_stays_on_the_cpu_by_default(synthetic_data, monkeypatch, tmp_path):
+    gpu_peak = lambda: torch.cuda.max_memory_allocated() if torch.cuda.is_available() else 0  # noqa: E731
+    if torch.cuda.is_available():
+        torch.cuda.reset_peak_memory_stats()
+    before = gpu_peak()
+    default = run_train_best(synthetic_data, tmp_path, monkeypatch, "a")["model"]
+    assert gpu_peak() == before  # nothing was put on the GPU
+    explicit = run_train_best(synthetic_data, tmp_path, monkeypatch, "b", "--device", "cpu")["model"]
+    assert all(v.device.type == "cpu" and torch.equal(v, explicit[k]) for k, v in default.items())
+
+
+needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a CUDA GPU")
+
+
+@needs_cuda
+def test_train_best_on_cuda_uses_the_gpu_and_saves_a_cpu_checkpoint(synthetic_data, monkeypatch, tmp_path):
+    import predict_best
+
+    torch.cuda.reset_peak_memory_stats()
+    before = torch.cuda.max_memory_allocated()
+    ck = run_train_best(synthetic_data, tmp_path, monkeypatch, "g", "--device", "cuda")
+    assert torch.cuda.max_memory_allocated() > before
+    assert all(v.device.type == "cpu" for v in ck["model"].values())
+    images, masks, patients = synthetic_data
+    assert predict_best.segment(images, patients, ["checkpoints/g.pt"]).shape == masks.shape
+
+
+@needs_cuda
+def test_predictions_match_between_cpu_and_gpu_models():
+    from src.model import UNet
+
+    torch.manual_seed(0)
+    model = UNet(in_channels=9, base=4).eval()
+    p = np.array(["A"] * 5)
+    vol = np.random.default_rng(0).standard_normal((5, 3, 32, 32)).astype(np.float16)
+    table = neighbour_table(p, 3)
+    cpu = predict_probs([model], vol, table, np.arange(5), batch=2)
+    gpu = predict_probs([copy.deepcopy(model).cuda()], vol, table, np.arange(5), batch=2)
+    assert gpu.shape == cpu.shape == (5, 32, 32) and gpu.dtype == cpu.dtype
+    np.testing.assert_allclose(gpu, cpu, atol=1e-5)
