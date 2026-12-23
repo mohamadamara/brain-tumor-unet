@@ -1,6 +1,7 @@
 """Train the improved model (see src/robust.py for what changed and why).
 
     python train_best.py --seed 1 --name best_s1      # -> checkpoints/best_s1.pt and runs/best_s1.csv
+    python train_best.py --seed 1 --name gpu_s1 --device cuda    # train and validate on an NVIDIA GPU
 
 The averaged weights of the LAST epoch are saved. The validation score is only printed, not used to pick
 an epoch, so it stays an honest estimate.
@@ -34,7 +35,17 @@ def main():
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--split-seed", type=int, default=42)
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--device", default="cpu", help="where the model trains: cpu (default), cuda or cuda:N")
     args = ap.parse_args()
+
+    try:
+        device = torch.device(args.device)
+    except RuntimeError:
+        ap.error(f"--device {args.device}: not a device name")
+    if device.type not in ("cpu", "cuda"):
+        ap.error(f"--device {args.device}: only cpu and cuda are supported")
+    if device.type == "cuda" and not (torch.cuda.is_available() and (device.index or 0) < torch.cuda.device_count()):
+        ap.error(f"--device {args.device}: no such CUDA device is available")
 
     if args.threads:
         torch.set_num_threads(args.threads)
@@ -44,7 +55,7 @@ def main():
     tr, va, _ = patient_split(patients, seed=args.split_seed)
     vol, table = normalize_volumes(images, patients), neighbour_table(patients, args.context)
 
-    model = UNet(in_channels=3 * args.context, base=args.base).to(memory_format=torch.channels_last)
+    model = UNet(in_channels=3 * args.context, base=args.base).to(device, memory_format=torch.channels_last)
     ema, loss_fn = EMA(model), DiceBCELoss()
     has_tumor = masks[tr].any((1, 2))
     tumor_rows, empty_rows = tr[has_tumor], tr[~has_tumor]
@@ -61,7 +72,7 @@ def main():
         for i in range(steps):
             idx = order[i * args.batch_size:(i + 1) * args.batch_size]
             x, y = augment(make_batch(vol, table, idx), torch.from_numpy(masks[idx]).float().unsqueeze(1), g)
-            loss = loss_fn(model(x.flatten(1, 2).to(memory_format=torch.channels_last)), y)
+            loss = loss_fn(model(x.flatten(1, 2).to(device, memory_format=torch.channels_last)), y.to(device))
             opt.zero_grad(); loss.backward(); opt.step(); sched.step(); ema.update(model)
             total += loss.item()
         r = report(predict_probs([ema.model], vol, table, va, tta=False) > 0.5, masks[va], patients[va])
@@ -69,7 +80,10 @@ def main():
                         "val_patient_dice": round(float(np.mean(list(r["patient_dice"].values()))), 4),
                         "val_slice_dice": round(r["slice_dice"], 4), "seconds": round(time.time() - t0)})
         print(args.name, history[-1], flush=True)
-        torch.save({"model": ema.model.state_dict(), "pipeline": "robust", "base": args.base, "context": args.context,
+        weights = ema.model.state_dict()
+        for key in weights:  # saved on the CPU, so the file loads on a machine without a GPU
+            weights[key] = weights[key].cpu()
+        torch.save({"model": weights, "pipeline": "robust", "base": args.base, "context": args.context,
                     "epoch": epoch, "epochs": args.epochs, "seed": args.seed, "split_seed": args.split_seed,
                     "val_dice": r["dice"]}, f"checkpoints/{args.name}.pt")
         with open(f"runs/{args.name}.csv", "w", newline="") as f:

@@ -100,16 +100,18 @@ class EMA:
 
 @torch.no_grad()
 def predict_probs(models, volumes, table, idx, tta=True, batch=32) -> np.ndarray:
-    """Tumor probability (len(idx), H, W), averaged over the given models and a left/right flip."""
+    """Tumor probability (len(idx), H, W), averaged over the given models and a left/right flip.
+    Runs on the device the models are on; the result is always a CPU array."""
+    device = next(models[0].parameters()).device
     out = []
     for i in range(0, len(idx), batch):
-        x = make_batch(volumes, table, idx[i:i + batch]).flatten(1, 2).to(memory_format=torch.channels_last)
+        x = make_batch(volumes, table, idx[i:i + batch]).flatten(1, 2).to(device, memory_format=torch.channels_last)
         ps = []
         for m in models:
             ps.append(torch.sigmoid(m(x)))
             if tta:
                 ps.append(torch.sigmoid(m(x.flip(-1))).flip(-1))
-        out.append(torch.stack(ps).mean(0)[:, 0])
+        out.append(torch.stack(ps).mean(0)[:, 0].cpu())
     return torch.cat(out).numpy()
 
 
