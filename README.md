@@ -78,9 +78,13 @@ python train_best.py --context 3 --name gpu_s1 --device cuda
 - Use a new `--name`: a run overwrites `checkpoints/<name>.pt` and `runs/<name>.csv`.
 - Data preparation and augmentation stay on the CPU, so the random draws are the same on both devices. The model, loss, EMA and validation run on the GPU.
 - Checkpoints are saved with CPU tensors and load on machines without a GPU. `compare_val.py` and `predict_best.py` still run on the CPU.
-- GPU results are close to CPU results but not identical, and two GPU runs with the same seed can differ.
+- GPU results are close to CPU results but not identical. Two GPU runs with the same seed can differ; `--deterministic` removes this on the same machine and software (tested with short runs).
 
 Speed on one laptop (RTX 4060 Laptop 8 GB, 14 CPU threads, batch 16, training slices only): a training step including data preparation was **3.7x to 5.6x** faster on the GPU, from two short measurements under different power conditions. One full 20-epoch run (`--context 3`, seed 1, on mains power) took 8.6 minutes, about 25 s per epoch including validation, with a peak of 398 MiB of GPU memory allocated (660 MiB reserved). Its final validation Dice was 0.854; the committed CPU run with the same settings ended at 0.853 (`runs/best_s1.csv`). That is one seed each: the speedup says nothing about model quality, and the test set was not scored.
+
+## Cross-validation and architecture ablation
+
+In five-fold, patient-level cross-validation on the 99 non-test patients, the single-slice model scored higher than the neighbouring-slice model with both training seeds (mean Dice per patient 0.829 / 0.825 against 0.808 / 0.806). This compares single models; it does not test the two-model ensemble above. Method, results, limitations and commands: [docs/cross_validation.md](docs/cross_validation.md).
 
 ## Tests
 
@@ -100,7 +104,8 @@ python -m pytest
 | `prepare_data.py`, `train.py`, `predict.py` | Script version of the notebook |
 | `src/robust.py`, `train_best.py`, `compare_val.py`, `predict_best.py` | The improved model: pipeline, training, validation comparison, test scores |
 | `docs/channel_replication.md` | Experimental augmentation for patients with identical MRI channels: results and how to reproduce |
-| `experiments/` | Hold-out experiment entry point for that augmentation |
+| `experiments/` | Entry points for that hold-out experiment and for the cross-validation |
+| `docs/cross_validation.md` | Single-slice vs neighbouring-slice ablation: results and how to reproduce |
 | `tests/` | Fast CPU tests for the split, data loader, Dice, loss and U-Net |
 | `runs/history.csv` | Validation scores for each training epoch |
 | `site/` | Source of the write-up page; `make_images.py` redraws its scan pictures (needs the trained models) |

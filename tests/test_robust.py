@@ -133,7 +133,8 @@ def test_predictions_match_between_cpu_and_gpu_models():
 
 
 @pytest.fixture
-def restore_determinism():
+def restore_determinism(monkeypatch):
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)  # set by deterministic mode; undone afterwards
     before = torch.are_deterministic_algorithms_enabled(), torch.backends.cudnn.benchmark
     yield
     torch.use_deterministic_algorithms(before[0])
