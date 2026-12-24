@@ -1,0 +1,42 @@
+# CPU-only tests on small synthetic data. No dataset, GPU, weights or secrets.
+name: tests
+
+on:
+  pull_request:
+    paths:
+      - "**.py"
+      - "requirements*.txt"
+      - "pytest.ini"
+      - ".github/workflows/tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "**.py"
+      - "requirements*.txt"
+      - "pytest.ini"
+      - ".github/workflows/tests.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pytest:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      MPLBACKEND: Agg
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      # Only what the tests import; requirements.txt also has dataset and notebook packages.
+      - run: pip install torch==2.9.1 --index-url https://download.pytorch.org/whl/cpu
+      - run: pip install numpy==2.5.5 scipy==1.18.1 matplotlib tqdm pytest==9.2.0
+      - run: python -m pytest -q
