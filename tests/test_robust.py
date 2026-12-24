@@ -130,3 +130,28 @@ def test_predictions_match_between_cpu_and_gpu_models():
     gpu = predict_probs([copy.deepcopy(model).cuda()], vol, table, np.arange(5), batch=2)
     assert gpu.shape == cpu.shape == (5, 32, 32) and gpu.dtype == cpu.dtype
     np.testing.assert_allclose(gpu, cpu, atol=1e-5)
+
+
+@pytest.fixture
+def restore_determinism(monkeypatch):
+    monkeypatch.delenv("CUBLAS_WORKSPACE_CONFIG", raising=False)  # set by deterministic mode; undone afterwards
+    before = torch.are_deterministic_algorithms_enabled(), torch.backends.cudnn.benchmark
+    yield
+    torch.use_deterministic_algorithms(before[0])
+    torch.backends.cudnn.benchmark = before[1]
+
+
+@pytest.mark.parametrize("context", ["1", "3"])
+@pytest.mark.parametrize("device", ["cpu", pytest.param("cuda", marks=needs_cuda)])
+def test_deterministic_runs_with_one_seed_are_identical(device, context, synthetic_data, monkeypatch, tmp_path, restore_determinism):
+    args = ("--deterministic", "--device", device, "--context", context)
+    a = run_train_best(synthetic_data, tmp_path, monkeypatch, "a", *args)
+    b = run_train_best(synthetic_data, tmp_path, monkeypatch, "b", *args)
+    assert torch.are_deterministic_algorithms_enabled() and a["deterministic"] is True
+    assert all(torch.equal(v, b["model"][k]) for k, v in a["model"].items())
+
+
+def test_deterministic_mode_is_off_by_default(synthetic_data, monkeypatch, tmp_path, restore_determinism):
+    torch.use_deterministic_algorithms(False)
+    assert run_train_best(synthetic_data, tmp_path, monkeypatch, "t")["deterministic"] is False
+    assert not torch.are_deterministic_algorithms_enabled()

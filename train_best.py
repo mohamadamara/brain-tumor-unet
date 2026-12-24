@@ -9,6 +9,7 @@ an epoch, so it stays an honest estimate.
 
 import argparse
 import csv
+import os
 import time
 from pathlib import Path
 
@@ -36,6 +37,8 @@ def main():
     ap.add_argument("--split-seed", type=int, default=42)
     ap.add_argument("--threads", type=int, default=0)
     ap.add_argument("--device", default="cpu", help="where the model trains: cpu (default), cuda or cuda:N")
+    ap.add_argument("--deterministic", action="store_true",
+                    help="bit-reproducible training: deterministic kernels, no cuDNN autotuning (default off)")
     args = ap.parse_args()
 
     try:
@@ -49,6 +52,11 @@ def main():
 
     if args.threads:
         torch.set_num_threads(args.threads)
+    if args.deterministic:
+        # cuBLAS reads this when its first handle is created, so it must be set before any CUDA work
+        os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
+        torch.use_deterministic_algorithms(True)
+        torch.backends.cudnn.benchmark = False
     torch.manual_seed(args.seed)
     rng, g = np.random.default_rng(args.seed), torch.Generator().manual_seed(args.seed)
     images, masks, patients = load_npz(Path(args.data))
@@ -85,7 +93,8 @@ def main():
             weights[key] = weights[key].cpu()
         torch.save({"model": weights, "pipeline": "robust", "base": args.base, "context": args.context,
                     "epoch": epoch, "epochs": args.epochs, "seed": args.seed, "split_seed": args.split_seed,
-                    "val_dice": r["dice"]}, f"checkpoints/{args.name}.pt")
+                    "val_dice": r["dice"],
+                    "deterministic": args.deterministic}, f"checkpoints/{args.name}.pt")
         with open(f"runs/{args.name}.csv", "w", newline="") as f:
             w = csv.DictWriter(f, fieldnames=history[0].keys()); w.writeheader(); w.writerows(history)
 
