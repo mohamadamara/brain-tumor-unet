@@ -90,6 +90,8 @@ python -m experiments.cross_validation evaluate --workdir data/experiments/cv --
 
 - `train --dry-run` prepares the folds and lists pending runs without training. `--max-runs 1` trains one at a time.
 - **After an interruption, run the same command again.** Completed runs are skipped; a half-finished run is renamed `interrupted_...` and trained again from scratch.
+- Cached files are checked before use. `train` compares `dev.npz` and the folds with `--data`; `train` and `evaluate` refuse a changed cache, a changed fold list, or a completed run that does not match its fold, data or checkpoint. This guards against accidental changes, not against someone who rewrites the files and their hashes together.
+- A work folder made before this check lacks the cache fingerprint: run `train --dry-run` with the original `--data` and settings once, then `evaluate`.
 - The work folder holds patient IDs, scans and weights. Keep it under `data/`, which git ignores.
 - `results.json` contains aggregate numbers only.
 - The folds are rebuilt from the data and a fixed seed, so no patient list is needed. To confirm you have the same data, compare the fingerprint that `train` prints with `d1f1035f104be4785c6c9362665fcfe04f7cf71dfe00ea08c321e0a5a206dde2`, and the slices per fold (704, 633, 709, 791, 692).

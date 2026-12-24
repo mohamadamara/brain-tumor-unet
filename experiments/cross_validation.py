@@ -18,6 +18,7 @@ import json
 import os
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 import numpy as np
@@ -51,6 +52,63 @@ def write_json(path, value):
 def data_fingerprint(images, masks):
     """SHA-256 of the development scans and masks (not of any file or patient ID)."""
     return hashlib.sha256(np.ascontiguousarray(images).tobytes() + np.ascontiguousarray(masks).tobytes()).hexdigest()
+
+
+def cache_fingerprint(images, masks, patients):
+    """SHA-256 of everything cached in dev.npz, including shapes, types and which slice is whose."""
+    h = hashlib.sha256()
+    for a in (images, masks, patients):
+        h.update(f"{a.dtype.str}{a.shape}".encode())
+        h.update(np.ascontiguousarray(a).tobytes())
+    return h.hexdigest()
+
+
+def read_json(path):
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError) as error:
+        sys.exit(f"integrity check failed: cannot read {path}: {error}")
+
+
+def read_cache(path):
+    try:
+        with np.load(path, allow_pickle=False) as d:
+            return d["images"], d["masks"], d["patients"]
+    except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile) as error:
+        sys.exit(f"integrity check failed: cannot read {path}: {error}")
+
+
+def check_folds(folds, expected, patients):
+    """Every development patient held out exactly once, in the folds the data itself gives."""
+    held = [p for f in folds for p in f] if isinstance(folds, list) and all(isinstance(f, list) for f in folds) else []
+    check(len(held) == len(set(held)) and set(held) == set(patients.tolist()),
+          "fold membership: every development patient must be held out exactly once")
+    check(folds == expected, "fold membership differs from the folds rebuilt from the data")
+
+
+def load_workdir(workdir):
+    """The cached development data and folds, verified against the manifest written by `train`."""
+    spec = read_json(workdir / "folds.json")
+    images, masks, patients = read_cache(workdir / "dev.npz")
+    check("dev_sha256" in spec, f"{workdir / 'folds.json'} has no fingerprint of dev.npz; "
+                                "run `train --dry-run` with the original --data and settings to record it")
+    fingerprint = cache_fingerprint(images, masks, patients)
+    check(fingerprint == spec["dev_sha256"], "dev.npz differs from the data it was prepared with")
+    check_folds(spec.get("folds"), make_folds(images, masks, patients), patients)
+    return images, masks, patients, spec["folds"], fingerprint
+
+
+def load_run(run, context, seed, held, fingerprint):
+    """The record of a completed run, verified against its fold, the data and its checkpoint."""
+    meta = read_json(run / "run_meta.json")
+    check(meta.get("heldout_sha256") == patients_fingerprint(held), f"{run}: trained on another split")
+    # older records hold neither the seed nor the data fingerprint
+    check((meta.get("context"), meta.get("seed", seed)) == (context, seed), f"{run}: record does not match the run")
+    check(meta.get("dev_sha256", fingerprint) == fingerprint, f"{run}: trained on other development data")
+    checkpoint = run / "checkpoints/model.pt"
+    check(checkpoint.is_file() and meta.get("checkpoint_sha256") == hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+          f"{run}: checkpoint is missing or changed")
+    return meta
 
 
 def seed_variation(first, second):
@@ -139,20 +197,30 @@ def score(prob, masks, patients):
 
 
 def prepare(data, workdir):
-    """Writes the development data and folds to the work folder, or checks that they still match."""
+    """Builds the development data and folds from `data`, or verifies the cached ones against it."""
     images, masks, patients = development_data(*load_npz(data))
-    spec = {"folds": make_folds(images, masks, patients), "data_sha256": hashlib.sha256(Path(data).read_bytes()).hexdigest()}
-    path = workdir / "folds.json"
-    if path.exists():
-        if json.loads(path.read_text()) != spec:
+    folds = make_folds(images, masks, patients)
+    fingerprint = cache_fingerprint(images, masks, patients)
+    spec = {"folds": folds, "data_sha256": hashlib.sha256(Path(data).read_bytes()).hexdigest(), "dev_sha256": fingerprint}
+    path, cache = workdir / "folds.json", workdir / "dev.npz"
+    recorded = read_json(path) if path.exists() else None
+    if recorded is not None:
+        if recorded.get("data_sha256") != spec["data_sha256"]:
             sys.exit(f"{workdir} was prepared from different data")
-    else:
-        workdir.mkdir(parents=True, exist_ok=True)
-        np.savez_compressed(workdir / "dev.npz", images=images, masks=masks, patients=patients)
+        check_folds(recorded.get("folds"), folds, patients)
+        check(recorded.get("dev_sha256", fingerprint) == fingerprint, "folds.json does not match dev.npz from this data")
+    if recorded is not None and cache.exists():  # without a manifest, a cache is a leftover of an interrupted preparation
+        check(cache_fingerprint(*read_cache(cache)) == fingerprint, "dev.npz differs from the data it was prepared with")
+    workdir.mkdir(parents=True, exist_ok=True)
+    if recorded is None or not cache.exists():
+        with open(workdir / "dev.npz.tmp", "wb") as f:
+            np.savez_compressed(f, images=images, masks=masks, patients=patients)
+        os.replace(workdir / "dev.npz.tmp", cache)
+    if recorded != spec:
         write_json(path, spec)
     print(f"development data: {len(patients)} slices, {len(np.unique(patients))} patients, "
           f"sha256 {data_fingerprint(images, masks)}")
-    return spec["folds"]
+    return folds
 
 
 def train_one(args, run, context, seed, held):
@@ -175,6 +243,7 @@ def train_one(args, run, context, seed, held):
         stream.update(y.numpy().tobytes())
         return x, y
 
+    _, _, patients, _, fingerprint = load_workdir(args.workdir)  # re-read: the files may have changed since
     argv, cwd = sys.argv, os.getcwd()
     cuda = torch.device(args.device).type == "cuda"
     run.mkdir(parents=True)
@@ -194,11 +263,11 @@ def train_one(args, run, context, seed, held):
         train_best.patient_split, train_best.make_batch, train_best.augment = original
         sys.argv = argv
         os.chdir(cwd)
-    patients = np.load(args.workdir / "dev.npz", allow_pickle=False)["patients"]
     check(not np.isin(patients[np.concatenate(used)], held).any(), "a held-out patient was trained on")
     meta = {"context": context, "seed": seed, "seconds": round(seconds, 1),
             "peak_vram_allocated_mib": round(torch.cuda.max_memory_allocated() / 2**20) if cuda else 0,
             "steps": len(used), "batch_stream_sha256": stream.hexdigest(), "heldout_sha256": patients_fingerprint(held),
+            "dev_sha256": fingerprint,
             "checkpoint_sha256": hashlib.sha256((run / "checkpoints/model.pt").read_bytes()).hexdigest(),
             "torch": torch.__version__}
     write_json(run / "run_meta.json", meta)  # written last: marks the run as complete
@@ -210,11 +279,15 @@ def cmd_train(args):
     settings["device"] = torch.device(args.device).type
     path = args.workdir / "settings.json"
     completed = any(args.workdir.glob("seed*/ctx*_fold*/run_meta.json"))  # settings bind only once a run exists
-    if completed and json.loads(path.read_text()) != settings:
-        sys.exit(f"{args.workdir} holds runs made with other settings: {path.read_text()}")
+    if completed and read_json(path) != settings:
+        sys.exit(f"{args.workdir} holds runs made with other settings: {read_json(path)}")
     runs = [(seed, fold, context) for seed in args.seeds for fold in range(N_FOLDS) for context in CONTEXTS]
     run_dir = lambda seed, fold, context: args.workdir / f"seed{seed}" / f"ctx{context}_fold{fold}"  # noqa: E731
     pending = [r for r in runs if not (run_dir(*r) / "run_meta.json").exists()]
+    fingerprint = load_workdir(args.workdir)[4]
+    for seed, fold, context in runs:
+        if (seed, fold, context) not in pending:
+            load_run(run_dir(seed, fold, context), context, seed, folds[fold], fingerprint)
     print(f"{len(runs) - len(pending)} of {len(runs)} runs complete, {len(pending)} pending")
     if args.dry_run:
         return
@@ -239,11 +312,9 @@ def cmd_evaluate(args):
     os.environ.setdefault("CUBLAS_WORKSPACE_CONFIG", ":4096:8")
     torch.use_deterministic_algorithms(True)
     torch.backends.cudnn.benchmark = False
-    settings = json.loads((args.workdir / "settings.json").read_text())
+    settings = read_json(args.workdir / "settings.json")
     device = args.device or settings["device"]
-    folds = json.loads((args.workdir / "folds.json").read_text())["folds"]
-    data = np.load(args.workdir / "dev.npz", allow_pickle=False)
-    images, masks, patients = data["images"], data["masks"], data["patients"]
+    images, masks, patients, folds, fingerprint = load_workdir(args.workdir)
     volumes, rows = normalize_volumes(images, patients), np.arange(len(patients))
 
     ids = np.unique(patients)
@@ -259,11 +330,8 @@ def cmd_evaluate(args):
             table = neighbour_table(patients, context)
             for fold, held in enumerate(folds):
                 run = args.workdir / f"seed{seed}" / f"ctx{context}_fold{fold}"
-                meta = json.loads((run / "run_meta.json").read_text())
-                ck_path = run / "checkpoints/model.pt"
-                check(meta["heldout_sha256"] == patients_fingerprint(held), f"{run}: trained on another split")
-                check(meta["checkpoint_sha256"] == hashlib.sha256(ck_path.read_bytes()).hexdigest(), f"{run}: checkpoint changed")
-                (model,), (ck,) = load_models([ck_path])
+                meta = load_run(run, context, seed, held, fingerprint)
+                (model,), (ck,) = load_models([run / "checkpoints/model.pt"])
                 check((ck["context"], ck["seed"], ck["epoch"], ck["deterministic"]) == (context, seed, settings["epochs"], True),
                       f"{run}: checkpoint does not match the run")
                 idx = rows[np.isin(patients, held)]
